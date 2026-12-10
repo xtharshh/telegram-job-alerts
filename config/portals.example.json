@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "_comment": "Copy entries from here into config/portals.json, or use `npm run add -- <url>` which does it for you. `resolved` is filled in automatically on the first poll; you never write it by hand.",
+  "portals": [
+    {
+      "id": "acme",
+      "url": "https://boards.greenhouse.io/acme",
+      "name": "Acme",
+      "enabled": true
+    },
+    {
+      "id": "acme-lever",
+      "url": "https://jobs.lever.co/acme",
+      "enabled": true
+    },
+    {
+      "id": "acme-workday",
+      "url": "https://acme.wd3.myworkdayjobs.com/en-US/External",
+      "name": "Acme (Workday)",
+      "enabled": true
+    },
+    {
+      "id": "acme-custom",
+      "url": "https://acme.com/careers",
+      "enabled": true,
+      "intervalSec": 1800
+    }
+  ]
+}

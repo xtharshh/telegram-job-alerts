@@ -1,0 +1,33 @@
+{
+  "name": "telegram-job-alerts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Paste a careers URL, get new jobs in Telegram. No database, no accounts.",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "worker": "tsx src/index.ts",
+    "probe": "tsx src/cli.ts probe",
+    "add": "tsx src/cli.ts add",
+    "list": "tsx src/cli.ts list",
+    "once": "tsx src/cli.ts once",
+    "test": "node --import tsx --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "demo": "tsx scripts/demo.ts",
+    "fixture": "tsx scripts/fixture-server.ts",
+    "send-test": "tsx src/cli.ts test"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
