@@ -1,12 +1,8 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { BlockedUrlError } from './errors.js';
 
-export class BlockedUrlError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'BlockedUrlError';
-  }
-}
+export { BlockedUrlError };
 
 function isPrivateIpv4(ip: string): boolean {
   const p = ip.split('.').map(Number);

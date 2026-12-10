@@ -2,13 +2,15 @@ type Level = 'debug' | 'info' | 'warn' | 'error' | 'silent';
 
 const ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 
-const configured = (process.env.LOG_LEVEL ?? 'info').toLowerCase() as Level;
+const env: Record<string, string | undefined> =
+  typeof process !== 'undefined' && process.env ? (process.env as Record<string, string | undefined>) : {};
+
+const configured = (env.LOG_LEVEL ?? 'info').toLowerCase() as Level;
 const threshold = ORDER[configured] ?? ORDER.info;
 
 /** JSON in containers (where logs are shipped), readable text in a terminal. */
 const jsonMode =
-  process.env.LOG_FORMAT === 'json' ||
-  (process.env.LOG_FORMAT !== 'pretty' && process.env.NODE_ENV === 'production');
+  env.LOG_FORMAT === 'json' || (env.LOG_FORMAT !== 'pretty' && env.NODE_ENV === 'production');
 
 export type Fields = Record<string, unknown>;
 

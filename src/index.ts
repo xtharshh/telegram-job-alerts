@@ -19,6 +19,8 @@ import { InstanceLock } from './lock.js';
 import { metrics } from './metrics.js';
 import { log } from './log.js';
 import { VERSION } from './version.js';
+import { setUrlGuard } from './http.js';
+import { assertPublicUrl } from './net-guard.js';
 
 function reportProblems(problems: ConfigProblem[]): void {
   for (const p of problems) {
@@ -29,6 +31,9 @@ function reportProblems(problems: ConfigProblem[]): void {
 }
 
 async function main(): Promise<void> {
+  // The Node runtime owns URL safety; Workers relies on the platform instead.
+  setUrlGuard(assertPublicUrl);
+
   const cfg = settings();
 
   console.log(`\n  telegram-job-alerts v${VERSION}  ·  node ${process.version}\n`);

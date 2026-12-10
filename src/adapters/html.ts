@@ -2,7 +2,7 @@ import type { RawJob, SelectorConfig } from '../types.js';
 import type { ListingResult } from './jsonld.js';
 import { fetchText } from '../http.js';
 import { robotsAllows } from '../robots.js';
-import type { CheerioAPI } from 'cheerio';
+import type { CheerioAPI } from 'cheerio/slim';
 import { collapse, decodeEntities, load, looksLikeJobPageUrl, safeSlice } from './util.js';
 
 type Sel = ReturnType<CheerioAPI>;

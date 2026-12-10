@@ -19,9 +19,13 @@ import { Scheduler } from './scheduler.js';
 import { sendTest } from './notify.js';
 import { InstanceLock } from './lock.js';
 import { VERSION } from './version.js';
+import { setUrlGuard } from './http.js';
+import { assertPublicUrl } from './net-guard.js';
 import type { Portal } from './types.js';
 
 async function main(): Promise<void> {
+  setUrlGuard(assertPublicUrl);
+
   const [cmd, ...rest] = process.argv.slice(2);
   const args = rest.filter((a) => !a.startsWith('--'));
   const flags = new Set(rest.filter((a) => a.startsWith('--')));

@@ -34,6 +34,11 @@ jobs:
       - name: build
         run: npm run build
 
+      # The Worker must bundle for workerd, and its import graph must stay free
+      # of Node built-ins. `--dry-run` catches both without deploying anything.
+      - name: bundle the Cloudflare Worker
+        run: npx wrangler deploy --dry-run --outdir /tmp/worker-bundle
+
   docker:
     name: image boots
     runs-on: ubuntu-latest

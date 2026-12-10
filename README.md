@@ -215,38 +215,6 @@ See [`.env.example`](.env.example) for every knob.
 
 ---
 
-## Deploy
-
-Any always-on host — Railway, Fly.io, Render, or a VPS. Not Vercel: it cannot
-run a long-lived worker, and its Hobby cron is once per day.
-
-```bash
-docker build -t job-alerts .
-docker run -d --env-file .env -v jobalerts-data:/app/data -p 8080:8080 job-alerts
-```
-
-**Mount a volume on `/app/data`.** Without it, a redeploy loses the seen-set
-and every portal re-baselines. Also mount or bake `config/`.
-
-Resources: ~60 MB RAM idle, one small container handles hundreds of portals at
-a 10-minute interval. Nothing to scale, no queue to babysit.
-
----
-
-## Tests
-
-```bash
-npm test        # 40 tests
-```
-
-No network and no Telegram token required: a local fixture server stands in for
-real career pages (JSON-LD listing, plain card list, sitemap-only site, JS
-shell), and the notifier runs in dry-run mode. Covered: URL canonicalisation,
-dedupe keys, every ATS payload mapper, the probe ladder, baseline → silence →
-new → no-duplicate, restart persistence, backoff, and message escaping.
-
----
-
 ## Layout
 
 ```
@@ -268,13 +236,22 @@ src/
   config.ts            env parsing, validation, portals file
   log.ts / metrics.ts  structured logging, Prometheus counters
   net-guard.ts         SSRF protection for user-supplied URLs
-test/                  84 tests + fixtures, no network needed
+  format.ts            all Telegram message rendering (shared with the Worker)
+  sha1.ts / errors.ts  portable SHA-1 and error types (shared with the Worker)
+worker/                Cloudflare Workers runtime (same domain code)
+  index.ts             routes, cron entry, queue consumer, DO exports
+  registry.ts          Registry DO: portals + seen-set + counters (SQLite)
+  outbox.ts            Outbox DO: delivery queue, alarm() retries
+  pipeline.ts          one portal poll, shared by cron/queue/bot
+  bot.ts / status.ts   webhook commands, status page
+test/                  95 tests + fixtures, no network needed
 scripts/demo.ts        end-to-end demonstration
 scripts/fixture-server.ts  fake career pages for local dev
 docs/DEPLOYMENT.md     Docker, Fly, Render, systemd, backups, sizing
 docs/OPERATIONS.md     runbook: health checks, failures, incidents
 docs/BLUEPRINT.md      design reasoning and trade-offs
-docs/CLOUDFLARE.md     Cloudflare Workers/Containers assessment + migration paths
+docs/CLOUDFLARE.md     Cloudflare assessment + the Workers deployment that shipped
+wrangler.jsonc         cron triggers, Durable Object bindings, migrations
 SECURITY.md            threat model: SSRF, injection, secrets, limits
 ```
 
@@ -292,16 +269,29 @@ hardened unit file) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Not Vercel: no long-lived worker, and Hobby cron is once per day.
 
-Cloudflare is a genuine option, but a different one — Workers has no filesystem
-and no long-lived process, so the runtime layer (state, outbox, lock, scheduler
-loop, long-polling bot) has to be rebuilt on Durable Objects, Cron and Queues.
-The domain layer (adapters, probe ladder, normalisation) ports unchanged. Full
-assessment, costs and three migration paths: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
+### Or on Cloudflare Workers
+
+This repo also ships a native Workers build of the same pipeline — no container,
+no filesystem, no lock file. Cron Trigger → `Registry` Durable Object (portals +
+seen-set) → `Outbox` Durable Object (alarm-driven retries) → Telegram, with the
+bot as a webhook. The adapters, probe ladder, dedupe keys and message formatting
+are literally the same files.
+
+```bash
+npm run worker:dev      # http://localhost:8787, real workerd, local state
+npm run e2e:worker      # 23-assertion end-to-end proof, fully offline
+npx wrangler secret put TELEGRAM_BOT_TOKEN   # then CHAT_ID + WEBHOOK_SECRET
+npm run worker:deploy
+```
+
+Requires the Workers **Paid** plan ($5/mo): a free cron invocation gets 10 ms of
+CPU, which is not enough to parse a careers page. Setup, limits and the design
+notes: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md#7-what-actually-shipped).
 
 ## Tests
 
 ```bash
-npm test        # 84 tests
+npm test        # 95 tests
 ```
 
 No network and no Telegram token required: a local fixture server stands in for
@@ -312,3 +302,9 @@ new → no-duplicate, `304` handling, restart persistence, outbox retry and
 per-chat delivery, the instance lock, config validation, SSRF blocking,
 robots.txt rules, HTML escaping, token redaction, backoff, and the health
 endpoints.
+
+The Cloudflare build is tested twice: `test/portability.test.ts` walks the
+Worker's real import graph and fails if anything in it reaches for `node:fs` or a
+package that does not exist on Workers, and `npm run e2e:worker` runs the actual
+Worker under `workerd` against a fake Telegram API and a mutable careers page —
+baseline, dedupe, new-job alert, no duplicates, webhook commands, cron.

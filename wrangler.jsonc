@@ -1,0 +1,53 @@
+{
+  // Cloudflare Workers deployment of the same job-alert pipeline.
+  //   npx wrangler dev      → http://localhost:8787
+  //   npx wrangler deploy   → cron + webhook live
+  // Secrets (never inline here): TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID,
+  // WEBHOOK_SECRET, optional ADMIN_USER_IDS / SEED_PORTALS.
+  //   npx wrangler secret put TELEGRAM_BOT_TOKEN
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "telegram-job-alerts",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "REGISTRY", "class_name": "RegistryDO" },
+      { "name": "OUTBOX", "class_name": "OutboxDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["RegistryDO", "OutboxDO"] }
+  ],
+
+  // Every 5 minutes the Worker looks for portals whose interval has elapsed.
+  // Per-portal cadence lives in the registry (POLL_INTERVAL_SEC, default 600s).
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+
+  // Optional: fan scrapes out through a queue instead of running them inside
+  // the cron tick. Create the queue once (`npx wrangler queues create job-alerts-scrape`),
+  // then uncomment both blocks below and redeploy.
+  //
+  // "queues": {
+  //   "producers": [{ "binding": "SCRAPE_QUEUE", "queue": "job-alerts-scrape" }],
+  //   "consumers": [
+  //     {
+  //       "queue": "job-alerts-scrape",
+  //       "max_batch_size": 5,
+  //       "max_batch_timeout": 10,
+  //       "max_retries": 3,
+  //       "dead_letter_queue": "job-alerts-scrape-dlq"
+  //     }
+  //   ]
+  // },
+
+  "vars": {
+    // Non-secret defaults; override in the dashboard or with [vars] per env.
+  }
+}

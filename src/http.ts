@@ -1,11 +1,31 @@
-import { assertPublicUrl, BlockedUrlError } from './net-guard.js';
+import { BlockedUrlError } from './errors.js';
+
+/**
+ * URL validation is injected rather than imported, so this module stays
+ * runtime-agnostic:
+ *   - Node installs the DNS-aware SSRF guard (src/net-guard.ts)
+ *   - Cloudflare Workers installs nothing; the platform already refuses
+ *     requests to private addresses
+ */
+export type UrlGuard = (url: string) => Promise<unknown>;
+
+let urlGuard: UrlGuard | undefined;
+
+export function setUrlGuard(guard: UrlGuard | undefined): void {
+  urlGuard = guard;
+}
+
+/** Throws BlockedUrlError if the configured guard rejects this URL. */
+export async function guardUrl(url: string): Promise<void> {
+  if (urlGuard) await urlGuard(url);
+}
 
 const UA = process.env.USER_AGENT?.trim() || 'JobAlertsBot/0.1 (careers-page watcher; +https://github.com/xtharshh/telegram-job-alerts)';
 const DEFAULT_TIMEOUT = Number(process.env.HTTP_TIMEOUT_MS ?? 20000);
 const MAX_REDIRECTS = 5;
 
 function isPermanent(err: unknown): boolean {
-  const code = (err as NodeJS.ErrnoException)?.code ?? '';
+  const code = (err as { code?: string } | undefined)?.code ?? '';
   if (/^(ENOTFOUND|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|CERT_|ERR_TLS|DEPTH_ZERO)/.test(code)) return true;
   const msg = err instanceof Error ? err.message : '';
   return /getaddrinfo|certificate|self.signed|SSL/i.test(msg);
@@ -60,7 +80,7 @@ export async function fetchText(rawUrl: string, opts: FetchOptions = {}): Promis
 async function followRedirects(startUrl: string, opts: FetchOptions): Promise<FetchResult> {
   let url = startUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    if (!opts.trusted) await assertPublicUrl(url);
+    if (!opts.trusted) await guardUrl(url);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT);

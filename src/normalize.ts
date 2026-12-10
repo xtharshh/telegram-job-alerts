@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha1Hex } from './sha1.js';
 import type { Job, RawJob } from './types.js';
 
 const TRACKING_PARAMS = [
@@ -70,7 +70,7 @@ export function canonicalUrl(raw: string, base?: string): string {
 
 export function hashKey(parts: Array<string | undefined>): string {
   const material = parts.map((p) => normalizeForHash(p)).join('|');
-  return createHash('sha1').update(material).digest('hex').slice(0, 20);
+  return sha1Hex(material).slice(0, 20);
 }
 
 function normalizeForHash(s: string | undefined): string {

@@ -1,5 +1,8 @@
 # Deployment
 
+Two runtimes, pick one: a Node process with a volume (options A–D), or
+Cloudflare Workers with no server at all (option E, at the end).
+
 One Node process, one volume, one bot. There is no database to provision and no
 queue to babysit — `data/seen.json` and `data/outbox.json` are the entire state.
 
@@ -112,6 +115,39 @@ journalctl -u job-alerts -f
 ```
 
 Set `LOG_FORMAT=json` when a log shipper is reading stdout.
+
+---
+
+## Option E — Cloudflare Workers (no server at all)
+
+A second runtime for the same pipeline. No container, no volume, no lock file:
+a Cron Trigger polls, Durable Objects hold the seen-set and the outbox, and the
+bot is a webhook. The Node deployment above is unaffected — pick one.
+
+```bash
+npx wrangler login
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_CHAT_ID
+npx wrangler secret put WEBHOOK_SECRET      # also the admin token for /run and /setup
+npx wrangler deploy
+curl -X POST https://<worker>.workers.dev/setup -H "x-admin-token: <secret>"
+```
+
+Then `POST /run` (same header) forces a poll instead of waiting for cron, and
+`/add <url>` in Telegram works with no redeploy.
+
+| | |
+|---|---|
+| Needs | Workers **Paid** plan ($5/mo) — a free cron invocation gets 10 ms CPU |
+| State | Durable Object SQLite (`Registry`, `Outbox`); nothing to back up or migrate |
+| Cadence | cron `*/5 * * * *`; per-portal `POLL_INTERVAL_SEC`, default 600 |
+| Secrets | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `WEBHOOK_SECRET`; optional `ADMIN_USER_IDS`, `SEED_PORTALS` |
+| Limits | 6 concurrent sockets, 15 min cron wall clock, sitemap fan-out capped at 4 |
+| Health | `/health`, `/ready`, `/metrics`, `/` and `/portals.json` |
+| Proof | `npm run e2e:worker` — real `workerd`, fake Telegram, 23 assertions |
+
+Design notes, the module map and the trade-offs:
+[docs/CLOUDFLARE.md](CLOUDFLARE.md#7-what-actually-shipped).
 
 ---
 

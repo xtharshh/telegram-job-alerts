@@ -1,4 +1,4 @@
-import * as cheerio from 'cheerio';
+import * as cheerio from 'cheerio/slim';
 import type { RawJob } from '../types.js';
 import { collapse, decodeEntities, formatSalary, stripHtml } from '../normalize.js';
 

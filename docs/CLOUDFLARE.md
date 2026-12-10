@@ -1,12 +1,22 @@
 # Could this run on Cloudflare?
 
-Short answer: **yes, but not as-is.** Nothing is fundamentally wrong with the
-idea — Workers actually has a *better* set of primitives for this workload than
-a VPS does. The problem is that this codebase is built around two things Workers
-does not have: **a filesystem** and **a process that stays alive**.
+**Status: implemented.** This started as the assessment below and is now a
+working deployment: `worker/` + `wrangler.jsonc` run the same probe → dedupe →
+Telegram pipeline on Workers, with Durable Objects replacing every file the Node
+worker needed. Sections 1–6 are the analysis that led there (still accurate);
+[section 7](#7-what-actually-shipped) is what exists now and how to run it.
 
-This document is the assessment: what ports cleanly, what must be rewritten,
-what it costs, and the three ways to actually do it.
+Try it locally in one command — it starts a fake careers site, a fake Telegram
+API, and the real Worker under `workerd`:
+
+```bash
+npm run e2e:worker
+```
+
+Short answer to the title: **yes, and it is a better fit than it looks.** The
+problem is that this codebase is built around two things Workers does not have:
+**a filesystem** and **a process that stays alive**. Both have a purpose-built
+replacement.
 
 ---
 
@@ -178,6 +188,10 @@ worker keeps its filesystem; Cloudflare handles what it is good at.
 
 ## 5. Recommendation
 
+> Taken: **Option B**, because the goal was a native Cloudflare deployment.
+> It is built — see [section 7](#7-what-actually-shipped). Option C remains the
+> right call if you would rather keep the filesystem.
+
 **If the goal is "cheap, boring, always-on": Option C.** It is an hour of work,
 keeps every guarantee we just built and tested, and changes nothing that can
 break.
@@ -204,3 +218,111 @@ either alternative, in exchange for reusing code you could reuse anyway.
 If you go to Option B, the migration is: move three files to Durable Objects,
 delete one (`lock.ts`), turn the loop into a cron + queue, and turn the bot into
 a webhook. The domain layer does not move.
+
+---
+
+## 7. What actually shipped
+
+Option B, built. The Node worker on Fly/Railway/Render is untouched and still the
+recommended option if you want a filesystem you can `cat`; the Cloudflare build is
+an alternative runtime for the same pipeline, sharing the same domain code.
+
+```
+src/                          shared, runtime-agnostic
+  adapters/*  probe  normalize  format  sha1  errors  robots  metrics  types
+worker/                       Cloudflare-only runtime
+  index.ts     fetch routes · scheduled() · queue() · exports the DO classes
+  registry.ts  Registry DO  — portals, seen-set, counters, recent alerts (SQLite)
+  outbox.ts    Outbox DO    — message queue + alarm() retry with backoff
+  pipeline.ts  one portal poll: probe → scrape → dedupe → enqueue → record
+  bot.ts       Telegram webhook command handler (/add /list /check /pause …)
+  telegram.ts  Bot API client with 429 + parse-error handling
+  status.ts    the status page at /
+  env.ts       bindings → settings
+wrangler.jsonc                cron, DO migrations, bindings
+```
+
+### How the pieces map
+
+| Node worker | Workers | Why it is simpler |
+|---|---|---|
+| `data/seen.json` | `Registry` DO, SQLite `seen` table | one writer, so no lost-update window |
+| `data/worker.lock` + heartbeat, exit 75 | *nothing* | a DO is a singleton by construction |
+| `data/outbox.json` + dispatcher timer | `Outbox` DO + `alarm()` | per-chat delivery, retried while pending |
+| `setInterval` scheduler | Cron Trigger (`*/5 * * * *`) + `next_run_at` per portal | the platform owns the clock |
+| `MAX_CONCURRENT = 2` | inline pool of 3, or a Queue | Workers allows 6 open sockets |
+| `node:http` health server | `/`, `/health`, `/ready`, `/metrics` routes | nothing to keep alive |
+| long-poll `getUpdates` | `POST /bot/<secret>` webhook | Telegram pushes, we answer 200 |
+
+### Deploy
+
+```bash
+npx wrangler login
+npx wrangler secret put TELEGRAM_BOT_TOKEN     # from @BotFather
+npx wrangler secret put TELEGRAM_CHAT_ID       # 123456789 or -100…, comma-separated
+npx wrangler secret put WEBHOOK_SECRET         # any random string; also the admin token
+npx wrangler deploy
+curl -X POST https://<worker>.workers.dev/setup -H "x-admin-token: <secret>"
+```
+
+`/setup` calls `setWebhook` for you, so the bot starts answering commands
+immediately. Forgetting it is the one silent failure mode: the cron keeps
+alerting, but `/add` does nothing until the webhook is registered.
+
+Optional, in the dashboard or `wrangler.jsonc`:
+
+| Var | Default | Meaning |
+|---|---|---|
+| `POLL_INTERVAL_SEC` | `600` | per-portal cadence; cron granularity is 5 min |
+| `MAX_ALERTS_PER_PORTAL` | `10` | jobs per message batch |
+| `ADMIN_USER_IDS` | *empty* | who may `/add`; empty means anyone who can message the bot |
+| `SEED_PORTALS` | *empty* | comma-separated URLs to watch on first boot |
+
+Adding a portal needs no deploy: `/add https://company.com/careers` probes the
+page, stores the mapping in the registry, and the next cron tick baselines it.
+
+### Verification
+
+`npm run e2e:worker` boots the real thing — `wrangler dev` (workerd), the two
+Durable Objects, a fake Telegram API that records `sendMessage` calls, and the
+test fixture careers site whose job list the script mutates. 23 assertions cover
+the lifecycle:
+
+- `/ready` reflects a configured worker
+- first poll sends a **baseline** message, not a flood of 5
+- an unchanged page (ETag → 304) sends **nothing**
+- adding a job sends **one** correctly formatted, correctly linked alert
+- re-polling sends **no duplicate**
+- `totalNew`, `jobs`, `failures`, counters and the status page agree with what was sent
+- `/metrics` reports the alert and the poll outcomes
+- the webhook accepts a signed update, rejects a wrong secret, and `/list` + `/pause` work
+- the cron entry point runs and does not re-alert a paused portal
+
+It also proves portability from the other side: `test/portability.test.ts` walks
+the Worker's real import graph and fails if any file in it reaches for
+`node:fs`, `node:http`, or a dependency that does not exist on Workers.
+
+### What you give up
+
+- **Paid plan ($5/mo).** The free tier gives a cron invocation 10 ms of CPU;
+  parsing a careers page is more than that. There is no way around this one.
+- **`cat data/seen.json`.** State lives in Durable Object SQLite. Point
+  `wrangler d1`/the dashboard at it, or read `/portals.json`.
+- **A 6-connection socket cap** and a 15-minute cron wall clock — the sitemap
+  adapter's page fan-out is capped at 4 rather than 5.
+- **The SSRF guard is a no-op.** Workers cannot resolve arbitrary hostnames and
+  refuses private addresses itself, so `setUrlGuard` is only installed on Node.
+  `ALLOW_PRIVATE_HOSTS` does nothing here.
+
+### Deliberate choices
+
+- **Durable Objects are not a database you operate.** No migrations to run, no
+  connection string, no backup job — but it *is* durable storage, which is worth
+  saying plainly given the "no database" constraint on this project. The thing
+  that constraint was protecting you from (operating Postgres) is still absent.
+- **Queues are optional.** Inline polling of up to 25 portals per tick is fine
+  for a personal deployment and needs no extra resource; the `queues` block in
+  `wrangler.jsonc` is commented out and turns on fan-out when you want it.
+- **One Registry object, not one per portal.** Dedupe keys are global (the same
+  posting on two portals alerts once), so a single writer is the simplest correct
+  design. Portals are rows, not objects.

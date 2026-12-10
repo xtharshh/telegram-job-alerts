@@ -1,4 +1,4 @@
-import { assertPublicUrl } from './net-guard.js';
+import { guardUrl } from './http.js';
 import { fetchText } from './http.js';
 import { detectAts, fetchAts, isAts } from './adapters/index.js';
 import { fetchJsonLdJobs } from './adapters/jsonld.js';
@@ -19,7 +19,8 @@ const MAX_PROBE_JOBS = 20;
  */
 export async function probe(url: string, company?: string): Promise<ProbeResult> {
   const attempts: ProbeAttempt[] = [];
-  const target = await assertPublicUrl(url.trim());
+  await guardUrl(url.trim());
+  const target = new URL(url.trim());
 
   // Step 1 — is this a known ATS? Then we never touch HTML at all.
   const ats = detectAts(target);

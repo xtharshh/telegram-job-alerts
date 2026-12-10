@@ -117,3 +117,24 @@ test('slugify produces url-safe ids', () => {
   assert.equal(slugify('Acme Corp!!'), 'acme-corp');
   assert.equal(slugify('---'), 'portal');
 });
+
+test('the portable SHA-1 matches node:crypto exactly (state files stay valid)', async () => {
+  const { createHash } = await import('node:crypto');
+  const { sha1Hex } = await import('../src/sha1.js');
+
+  const inputs = [
+    '',
+    'a',
+    'abc',
+    'portal|url|https://acme.com/jobs/1',
+    'x'.repeat(55),
+    'x'.repeat(56),
+    'x'.repeat(64),
+    'x'.repeat(1000),
+    'üñïcødé 🎯 test',
+  ];
+
+  for (const input of inputs) {
+    assert.equal(sha1Hex(input), createHash('sha1').update(input).digest('hex'), `mismatch for ${JSON.stringify(input.slice(0, 20))}`);
+  }
+});

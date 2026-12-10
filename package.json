@@ -1,6 +1,6 @@
 {
   "name": "telegram-job-alerts",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Paste a careers URL, get new jobs in Telegram. No database, no accounts.",
@@ -17,18 +17,25 @@
     "list": "tsx src/cli.ts list",
     "once": "tsx src/cli.ts once",
     "test": "node --import tsx --test test/*.test.ts",
-    "typecheck": "tsc -p tsconfig.test.json",
+    "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.worker.json",
     "demo": "tsx scripts/demo.ts",
     "fixture": "tsx scripts/fixture-server.ts",
     "send-test": "tsx src/cli.ts test",
-    "doctor": "tsx src/cli.ts doctor"
+    "doctor": "tsx src/cli.ts doctor",
+    "worker:dev": "wrangler dev",
+    "worker:deploy": "wrangler deploy",
+    "worker:tail": "wrangler tail",
+    "e2e:worker": "tsx scripts/worker-e2e.ts",
+    "cf:secret": "wrangler secret put"
   },
   "dependencies": {
     "cheerio": "^1.0.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261209.1",
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "wrangler": "^4.173.0"
   }
 }
