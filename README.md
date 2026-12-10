@@ -274,6 +274,7 @@ scripts/fixture-server.ts  fake career pages for local dev
 docs/DEPLOYMENT.md     Docker, Fly, Render, systemd, backups, sizing
 docs/OPERATIONS.md     runbook: health checks, failures, incidents
 docs/BLUEPRINT.md      design reasoning and trade-offs
+docs/CLOUDFLARE.md     Cloudflare Workers/Containers assessment + migration paths
 SECURITY.md            threat model: SSRF, injection, secrets, limits
 ```
 
@@ -290,6 +291,12 @@ portal. Full instructions for Docker, Fly, Render and systemd (including a
 hardened unit file) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 Not Vercel: no long-lived worker, and Hobby cron is once per day.
+
+Cloudflare is a genuine option, but a different one — Workers has no filesystem
+and no long-lived process, so the runtime layer (state, outbox, lock, scheduler
+loop, long-polling bot) has to be rebuilt on Durable Objects, Cron and Queues.
+The domain layer (adapters, probe ladder, normalisation) ports unchanged. Full
+assessment, costs and three migration paths: [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
 
 ## Tests
 
