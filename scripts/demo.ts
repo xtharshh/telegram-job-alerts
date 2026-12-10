@@ -16,6 +16,8 @@ import { join } from 'node:path';
 import { startFixtureServer } from '../test/server.js';
 import { probe, portalFromProbe } from '../src/probe.js';
 import { SeenStore } from '../src/store.js';
+import { Outbox } from '../src/outbox.js';
+import { Dispatcher } from '../src/dispatcher.js';
 import { Scheduler } from '../src/scheduler.js';
 import type { Portal } from '../src/types.js';
 
@@ -26,6 +28,7 @@ async function main(): Promise<void> {
   const fx = await startFixtureServer();
   const dir = await mkdtemp(join(tmpdir(), 'tja-demo-'));
   const stateFile = join(dir, 'seen.json');
+  const outboxFile = join(dir, 'outbox.json');
 
   const careersUrl = `${fx.url}/plain-cards`;
   rule('1. A user pastes a careers URL: ' + careersUrl);
@@ -44,23 +47,35 @@ async function main(): Promise<void> {
 
   const store = new SeenStore(stateFile);
   await store.load();
-  const scheduler = new Scheduler([portal], store);
+  const outbox = new Outbox(outboxFile);
+  await outbox.load();
+  const dispatcher = new Dispatcher(outbox);
+  const scheduler = new Scheduler([portal], store, outbox);
+
+  const deliver = async () => {
+    const drained = await dispatcher.flushAll();
+    if (drained.pending > 0) console.log(`\n(${drained.pending} message(s) still queued)`);
+  };
 
   rule('2. First poll — baseline (no spam about jobs that already exist)');
   const first = await scheduler.runPortal(portal);
+  await deliver();
   console.log(`\n→ found ${first.found}, alerted ${first.newCount}`);
 
   rule('3. Second poll — nothing changed');
   const second = await scheduler.runPortal(portal);
+  await deliver();
   console.log(`\n→ found ${second.found}, alerted ${second.newCount}`);
 
   rule('4. The portal publishes one new job');
   fx.addCard('Staff Site Reliability Engineer', 'staff-sre');
   const third = await scheduler.runPortal(portal);
+  await deliver();
   console.log(`\n→ found ${third.found}, alerted ${third.newCount}`);
 
   rule('5. Fourth poll — the same job must not be sent again');
   const fourth = await scheduler.runPortal(portal);
+  await deliver();
   console.log(`\n→ found ${fourth.found}, alerted ${fourth.newCount}`);
 
   rule('6. Summary');
@@ -71,6 +86,7 @@ async function main(): Promise<void> {
   console.log('Set TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID and the same output goes to Telegram.\n');
 
   await store.flush(true);
+  await outbox.flush(true);
   await fx.close();
 }
 

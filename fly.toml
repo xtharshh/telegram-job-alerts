@@ -1,0 +1,42 @@
+# fly.io deployment:  fly volumes create job_alerts_data --size 1 && fly deploy
+app = "telegram-job-alerts"
+primary_region = "bom"   # Mumbai — closest to the portals you are watching
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  HEALTH_PORT = "8080"
+  LOG_FORMAT = "json"
+  STATE_FILE = "/app/data/seen.json"
+  OUTBOX_FILE = "/app/data/outbox.json"
+  LOCK_FILE = "/app/data/worker.lock"
+  PORTALS_FILE = "/app/config/portals.json"
+  POLL_INTERVAL_SEC = "600"
+
+[mounts]
+  source = "job_alerts_data"
+  destination = "/app/data"
+
+# Exactly one instance: this is a stateful worker, two would double every alert.
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = false
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "20s"
+    interval = "60s"
+    method = "GET"
+    path = "/ready"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# Secrets are set out of band, never committed:
+#   fly secrets set TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... ADMIN_USER_IDS=...

@@ -1,8 +1,9 @@
 # Blueprint — "Add any career portal, get fresh jobs, get alerted"
 
-**Status: v1 built and working.** See the README for usage. This document keeps
-the reasoning behind the design, and records where the shipped version differs
-from the original plan.
+**Status: v0.2 — production build.** See the README for usage, DEPLOYMENT.md for
+hosting and OPERATIONS.md for the runbook. This document keeps the reasoning
+behind the design, and records where the shipped version differs from the
+original plan.
 
 ---
 
@@ -176,9 +177,59 @@ redeploy loses the seen-set and every portal re-baselines.
 | Telegram delivery | **done** | formatting + escaping tested; live send needs your token |
 | `/add` bot command writing to config | **done** | code path shared with CLI `add` |
 | Status page + `/health` | **done** | served and checked locally |
+| Durable outbox, instance lock, metrics, structured logs | **done (0.2)** | 84 tests + a live worker smoke test |
+| CI, container image, Fly/Render/systemd configs | **done (0.2)** | GitHub Actions builds the image and boots it |
 | Headless (Playwright) adapter | *not built* | next, if you hit a JS-only site without a sitemap |
 | Per-user filters / digests | *not built* | needs accounts, which you ruled out |
 | Closed-job tracking | *not built* | needs a real store |
+
+---
+
+## 9. What "production" added (v0.2), and the reasoning
+
+The v1 loop worked, but three failure modes would have bitten in the first week:
+
+**1. Alerts vanish when Telegram is down.** v1 marked a job as seen *before*
+sending it. If `sendMessage` failed — an outage, a removed bot, a 429 storm —
+that posting was recorded as handled and never mentioned again. Silent data loss
+is the worst possible bug in an alerting system.
+
+Now every message is written to `data/outbox.json` **before** the job is
+considered handled, and a separate dispatcher retries with backoff
+(30s → 30min, 8 attempts). Delivery is tracked **per chat**, so a chat that
+already received a message is never sent it twice. The dispatcher runs on its
+own timer, so a slow Telegram cannot slow down scraping.
+
+The remaining trade-off is explicit: after 8 failed attempts the message is
+dropped and logged. Retrying forever eventually costs more than the alert is
+worth, and the status page shows the backlog while it exists.
+
+**2. Two containers double every alert.** The classic deployment accident:
+scale to 2, or an old container that did not die, and every job is posted
+twice. `data/worker.lock` carries an instance id, pid, host and a 30s
+heartbeat. A second worker exits with code 75. A crashed worker's lock goes
+stale after 2 minutes and is taken over automatically — so a restart after a
+crash is never blocked. The check works across containers because it is
+heartbeat-based, not pid-based.
+
+**3. Nothing was observable.** Now: JSON logs with levels and token redaction,
+Prometheus counters at `/metrics`, and `/health` (liveness) split from `/ready`
+(readiness), so a container probe reflects reality instead of the process merely
+existing.
+
+Two smaller additions worth noting:
+
+- **Conditional requests.** A listing that has not changed answers `304`, so a
+  quiet portal costs one empty request per poll instead of a full page download
+  and re-parse. The etag is persisted, so this works across restarts.
+- **Self-healing selectors.** Two consecutive zero-job scrapes drop the stored
+  mapping and re-probe. A site redesign becomes a 20-minute blip instead of a
+  silently dead portal.
+
+What v0.2 deliberately still does not do: no Redis, no second service, no
+framework dashboard. Every addition is either a guarantee (no lost alerts, no
+duplicate alerts) or a fact you need at 3am (is it running, what broke). The
+architecture is unchanged — one process, one volume.
 
 ---
 

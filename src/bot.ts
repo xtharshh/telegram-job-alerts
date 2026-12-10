@@ -2,6 +2,7 @@ import { addPortal, loadPortals, settings, updatePortal } from './config.js';
 import { probe, portalFromProbe } from './probe.js';
 import { escapeHtml, reply } from './notify.js';
 import { latest } from './recent.js';
+import { log } from './log.js';
 import type { Scheduler } from './scheduler.js';
 import type { SeenStore } from './store.js';
 
@@ -31,15 +32,15 @@ export interface BotDeps {
 export async function startBot(deps: BotDeps): Promise<void> {
   const cfg = settings();
   if (!cfg.botToken) {
-    console.log('[bot] no TELEGRAM_BOT_TOKEN — bot disabled');
+    log.info('bot disabled: no TELEGRAM_BOT_TOKEN');
     return;
   }
   if (cfg.adminIds.length === 0) {
-    console.warn('[bot] ADMIN_USER_IDS is empty: anyone who can message this bot can add portals.');
+    log.warn('ADMIN_USER_IDS is empty: anyone who can message this bot can add portals');
   }
 
   running = true;
-  console.log('[bot] listening for commands');
+  log.info('bot listening for commands');
   void loop(deps);
 }
 
@@ -56,12 +57,12 @@ async function loop(deps: BotDeps): Promise<void> {
         try {
           await handle(u, deps);
         } catch (err) {
-          console.error('[bot] handler error', err);
+          log.error('bot handler error', err);
         }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!/aborted|timeout/i.test(msg)) console.warn(`[bot] poll failed: ${msg}`);
+      if (!/aborted|timeout/i.test(msg)) log.warn('bot poll failed', { err: msg });
       await sleep(3000);
     }
   }

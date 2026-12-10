@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { createHash } from 'node:crypto';
 
 export interface Fixture {
   url: string;
@@ -74,7 +75,18 @@ export async function startFixtureServer(opts: { sitemaps?: boolean; port?: numb
     }
 
     if (path === '/plain-cards') {
-      return send(200, 'text/html', plainCardsPage(cards));
+      // Real career pages advertise an ETag; supporting it lets tests prove
+      // that an unchanged page costs one conditional request and nothing else.
+      const body = plainCardsPage(cards);
+      const etag = `"${createHash('sha1').update(body).digest('hex').slice(0, 16)}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.writeHead(304, { etag });
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/html', etag });
+      res.end(body);
+      return;
     }
 
     if (path === '/js-shell') {

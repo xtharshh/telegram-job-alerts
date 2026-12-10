@@ -37,7 +37,7 @@ export async function probe(url: string, company?: string): Promise<ProbeResult>
   }
 
   // Step 2 — schema.org/JobPosting on the page (the most common custom setup).
-  const ld = await attempt('jsonld', () => fetchJsonLdJobs(target.toString()), url, company);
+  const ld = await attempt('jsonld', () => fetchJsonLdJobs(target.toString()).then((r) => r.jobs), url, company);
   attempts.push(ld.attempt);
   if (ld.jobs.length > 0) {
     return finish(url, target.toString(), attempts, {

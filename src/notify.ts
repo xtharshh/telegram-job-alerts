@@ -1,4 +1,5 @@
 import { settings } from './config.js';
+import { log } from './log.js';
 import { humanAgo } from './normalize.js';
 import type { Job, Portal } from './types.js';
 
@@ -101,40 +102,70 @@ export interface SendResult {
   errors: string[];
 }
 
-/** Sends to every configured chat, respecting Telegram's per-chat rate limit. */
-export async function sendTelegram(messages: string[]): Promise<SendResult> {
+export interface ChatOutcome {
+  ok: boolean;
+  error?: string;
+}
+
+const lastSend = new Map<string, number>();
+
+/**
+ * Sends messages to specific chats and reports per chat, so the outbox can
+ * retry exactly the chats that failed instead of duplicating to the ones that
+ * worked.
+ */
+export async function sendTelegramTo(chats: string[], messages: string[]): Promise<Record<string, ChatOutcome>> {
   const cfg = settings();
-  const result: SendResult = { sent: 0, failed: 0, errors: [] };
+  const outcomes: Record<string, ChatOutcome> = {};
 
   if (cfg.dryRun) {
     for (const m of messages) {
       console.log('\n────── DRY RUN (not sent) ──────');
       console.log(stripTags(m));
       console.log('───────────────────────────────\n');
-      result.sent++;
     }
-    return result;
+    for (const chat of chats) outcomes[chat] = { ok: true };
+    return outcomes;
   }
 
-  const lastSend = new Map<string, number>();
+  if (!cfg.botToken) {
+    for (const chat of chats) outcomes[chat] = { ok: false, error: 'TELEGRAM_BOT_TOKEN is not set' };
+    return outcomes;
+  }
 
-  for (const chatId of cfg.chatIds) {
+  for (const chatId of chats) {
+    let failure: ChatOutcome = { ok: true };
     for (const text of messages) {
       const prev = lastSend.get(chatId) ?? 0;
       const wait = prev + MIN_GAP_MS - Date.now();
       if (wait > 0) await sleep(wait);
 
-      const outcome = await sendOne(cfg.botToken as string, chatId, text);
+      const outcome = await sendOne(cfg.botToken, chatId, text);
       lastSend.set(chatId, Date.now());
-      if (outcome.ok) result.sent++;
-      else {
-        result.failed++;
-        result.errors.push(`${chatId}: ${outcome.error}`);
-        console.error(`[telegram] ${chatId}: ${outcome.error}`);
+      if (!outcome.ok) {
+        failure = outcome;
+        log.warn('telegram send failed', { chat: chatId, err: outcome.error });
+        break;
       }
     }
+    outcomes[chatId] = failure;
   }
 
+  return outcomes;
+}
+
+/** Broadcast to every configured chat. Used by the CLI and tests. */
+export async function sendTelegram(messages: string[]): Promise<SendResult> {
+  const cfg = settings();
+  const outcomes = await sendTelegramTo(cfg.chatIds, messages);
+  const result: SendResult = { sent: 0, failed: 0, errors: [] };
+  for (const [chat, outcome] of Object.entries(outcomes)) {
+    if (outcome.ok) result.sent++;
+    else {
+      result.failed++;
+      result.errors.push(`${chat}: ${outcome.error ?? 'unknown'}`);
+    }
+  }
   return result;
 }
 
@@ -215,7 +246,7 @@ export async function reply(chatId: string | number, text: string): Promise<bool
   for (const chunkText of chunks) {
     const res = await sendOne(cfg.botToken, String(chatId), chunkText);
     if (!res.ok) {
-      console.error(`[telegram] reply to ${chatId} failed: ${res.error}`);
+      log.warn('telegram reply failed', { chat: chatId, err: res.error });
       return false;
     }
     await sleep(120);

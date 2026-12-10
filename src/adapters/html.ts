@@ -1,4 +1,5 @@
 import type { RawJob, SelectorConfig } from '../types.js';
+import type { ListingResult } from './jsonld.js';
 import { fetchText } from '../http.js';
 import { robotsAllows } from '../robots.js';
 import type { CheerioAPI } from 'cheerio';
@@ -27,18 +28,32 @@ const DEFAULT_TITLE_SELECTORS = ['h1', 'h2', 'h3', 'h4', '[class*="title" i]', '
 
 /* ------------------------------ selector mode ------------------------------ */
 
-export async function fetchWithSelectors(cfg: SelectorConfig, listingUrl: string): Promise<RawJob[]> {
+export async function fetchWithSelectors(
+  cfg: SelectorConfig,
+  listingUrl: string,
+  opts: { etag?: string } = {},
+): Promise<ListingResult> {
   const jobs: RawJob[] = [];
   let url: string | undefined = listingUrl;
   const maxPages = Math.min(cfg.pagination?.maxPages ?? 1, 5);
 
+  let etag: string | undefined;
+
   for (let page = 0; page < maxPages && url; page++) {
     if (!(await robotsAllows(url))) break;
-    const res = await fetchText(url, { timeoutMs: 20000 });
+    const res = await fetchText(url, {
+      timeoutMs: 20000,
+      ...(page === 0 && opts.etag ? { headers: { 'if-none-match': opts.etag } } : {}),
+    });
+
+    if (page === 0 && res.status === 304) {
+      return { jobs: [], notModified: true, ...(opts.etag ? { etag: opts.etag } : {}) };
+    }
     if (!res.ok) {
       if (page === 0) throw new Error(`HTTP ${res.status} from ${url}`);
       break;
     }
+    if (page === 0 && res.etag) etag = res.etag;
 
     const found = extractFromHtml(res.body, res.url, cfg);
     if (found.length === 0 && page === 0) {
@@ -49,7 +64,7 @@ export async function fetchWithSelectors(cfg: SelectorConfig, listingUrl: string
     url = nextPageUrl(load(res.body), cfg, res.url, page);
   }
 
-  return dedupe(jobs);
+  return { jobs: dedupe(jobs), notModified: false, ...(etag ? { etag } : {}) };
 }
 
 /** One page of a selector-driven scrape. Split out so `probe` can reuse a fetched page. */

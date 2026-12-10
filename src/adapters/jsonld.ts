@@ -5,16 +5,29 @@ import { collapse, jobsFromJsonLd, load, looksLikeJobPageUrl, pageTitle } from '
 
 const MAX_DETAIL_PAGES = 8;
 
+export interface ListingResult {
+  jobs: RawJob[];
+  etag?: string;
+  notModified: boolean;
+}
+
 /**
  * Generic structured-data adapter. Tries the page itself, then (if it is a
  * listing that only links out) a handful of detail pages.
  */
-export async function fetchJsonLdJobs(listingUrl: string): Promise<RawJob[]> {
+export async function fetchJsonLdJobs(listingUrl: string, opts: { etag?: string } = {}): Promise<ListingResult> {
   if (!(await robotsAllows(listingUrl))) {
     throw new Error('robots.txt disallows this page');
   }
 
-  const res = await fetchText(listingUrl, { timeoutMs: 20000 });
+  const res = await fetchText(listingUrl, {
+    timeoutMs: 20000,
+    ...(opts.etag ? { headers: { 'if-none-match': opts.etag } } : {}),
+  });
+
+  // 304 means the listing has not changed since the last poll: cheapest
+  // possible outcome, and proof that the portal is healthy.
+  if (res.status === 304) return { jobs: [], notModified: true, ...(opts.etag ? { etag: opts.etag } : {}) };
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   if (!/html|xml/i.test(res.contentType) && res.body.trimStart().startsWith('{')) {
     throw new Error('looks like a JSON endpoint, not an HTML page');
@@ -22,7 +35,7 @@ export async function fetchJsonLdJobs(listingUrl: string): Promise<RawJob[]> {
 
   const $ = load(res.body);
   const direct = jobsFromJsonLd($, res.url);
-  if (direct.length > 0) return direct;
+  if (direct.length > 0) return { jobs: direct, notModified: false, ...(res.etag ? { etag: res.etag } : {}) };
 
   // Listing page with no structured data: follow promising detail links.
   const links = new Map<string, string>();
@@ -64,7 +77,7 @@ export async function fetchJsonLdJobs(listingUrl: string): Promise<RawJob[]> {
     }),
   );
 
-  return results.flat();
+  return { jobs: results.flat(), notModified: false, ...(res.etag ? { etag: res.etag } : {}) };
 }
 
 /** Last resort per page: og:title/h1 plus the URL. Enough to alert on. */

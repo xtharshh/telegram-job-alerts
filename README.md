@@ -44,20 +44,58 @@ terms forbid it, and the jobs appear on company career pages first anyway.
 ```bash
 npm install
 cp .env.example .env          # add TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID
-npm test                       # 40 tests, no network needed
+npm test                     # 84 tests, no network needed
 
 npm run add -- https://company.com/careers   # map a portal
 npm run list                                 # see it
 npm run once                                 # scrape once, send, exit
 ```
 
-Then leave the worker running:
+### Check it before trusting it
+
+```bash
+npm run doctor
+```
+
+Verifies node, env, file permissions, portal config, the worker lock, and live
+Telegram access (`getMe`, plus `getChat` for every chat id — the usual reason
+alerts never arrive is that the bot was never added to the channel).
+
+Now leave the worker running:
 
 ```bash
 npm run worker        # or: npm run build && node dist/index.js
 ```
 
-Status page: <http://localhost:8080> · health check: `/health`
+Status page <http://localhost:8080> · `/health` · `/ready` · `/metrics`
+
+---
+
+## Production behaviour
+
+What separates this from a cron script:
+
+| Concern | How it is handled |
+|---|---|
+| **Telegram is down when a job appears** | The alert is queued in `data/outbox.json` *before* the job is marked handled, then retried with backoff (30s → 30min, 8 attempts). Delivery is tracked per chat, so a chat that already got the message is never sent it twice. Restart-safe. |
+| **Two containers share a volume** | `data/worker.lock` with a 30s heartbeat. The second worker refuses to start (exit 75); a crashed worker's lock is taken over after 2 minutes. |
+| **A portal is unchanged** | Conditional request → `304 Not Modified`. One request, no parsing, no cost. |
+| **A site is redesigned** | Two consecutive zero-job scrapes drop the stale selector mapping and re-probe the ladder automatically. |
+| **Bad configuration** | Validated at boot: exit 78 with a specific message, before anything is scraped or sent. |
+| **SIGTERM during a scrape** | In-flight work finishes, state and outbox flush, queue gets a last delivery attempt, lock releases. 45s hard limit. |
+| **Something crashes** | `uncaughtException` logs, flushes, exits 1 — the supervisor restarts into a known-good state instead of continuing in an unknown one. |
+| **You cannot see what it is doing** | Structured JSON logs with token redaction, Prometheus `/metrics`, and a status page showing per-portal state, last error, and delivery backlog. |
+| **Disk grows forever** | `seen.json` pruned by age (120d) and count (200k), `outbox.json` capped at 500, hourly `.bak` rotation, automatic recovery from a truncated file. |
+| **Unbounded inputs** | `MAX_PORTALS` 200, 4 MB response cap, 5 redirects, 20s timeouts, 2 concurrent scrapes, 1 request per host. |
+
+### Endpoints
+
+| Path | Purpose |
+|---|---|
+| `/` | status page: portals, adapters, last run, errors, queue depth |
+| `/health` | liveness — process is up |
+| `/ready` | readiness — lock held, state writable (503 otherwise) |
+| `/metrics` | Prometheus text |
 
 ### See it work without Telegram
 
@@ -95,6 +133,7 @@ Multiple destinations: `TELEGRAM_CHAT_ID=-100111,@mychannel`.
 | `npm run add -- <url>` | probe + save to `config/portals.json` |
 | `npm run list` | portals, adapter, last run, jobs, alerts sent, failures |
 | `npm run once -- [id]` | scrape once and send, then exit (cron-friendly) |
+| `npm run doctor` | check config, files, lock and Telegram reachability |
 | `npm run send-test` | send a test message |
 | `npm run demo` | full pipeline against local fake pages |
 
@@ -218,12 +257,51 @@ src/
   adapters/html.ts     selector-driven scraping + structural auto-detect
   adapters/sitemap.ts  sitemap discovery, JSON-LD per posting
   probe.ts             the strategy ladder and its validation rules
-  scheduler.ts         poll loop, dedupe, backoff, alerting
-  store.ts             the JSON seen-file (atomic writes, pruning)
-  notify.ts            message formatting + Telegram delivery
+  scheduler.ts         poll loop, dedupe, backoff, self-healing, metrics
+  store.ts             seen-file (atomic writes, .bak, pruning, caps)
+  outbox.ts            durable delivery queue with per-chat tracking
+  dispatcher.ts        outbox drain loop, independent of scraping
+  notify.ts            message formatting + Telegram transport
   bot.ts               /add, /check, /pause, /resume, /portals
-  health.ts            status page and /health
-test/                  fixtures + 40 tests
-scripts/demo.ts        end-to-end demonstration, no network
-docs/BLUEPRINT.md      the original design and the reasoning behind it
+  health.ts            status page, /health, /ready, /metrics
+  lock.ts              single-instance guard with heartbeat
+  config.ts            env parsing, validation, portals file
+  log.ts / metrics.ts  structured logging, Prometheus counters
+  net-guard.ts         SSRF protection for user-supplied URLs
+test/                  84 tests + fixtures, no network needed
+scripts/demo.ts        end-to-end demonstration
+scripts/fixture-server.ts  fake career pages for local dev
+docs/DEPLOYMENT.md     Docker, Fly, Render, systemd, backups, sizing
+docs/OPERATIONS.md     runbook: health checks, failures, incidents
+docs/BLUEPRINT.md      design reasoning and trade-offs
+SECURITY.md            threat model: SSRF, injection, secrets, limits
 ```
+
+## Deploy
+
+```bash
+docker compose up -d --build          # VPS, with volume + healthcheck
+fly deploy                            # fly.toml, single machine
+```
+
+Both are configured to mount persistent storage at `/app/data`. **That mount is
+the one thing you must not skip** — without it a redeploy re-baselines every
+portal. Full instructions for Docker, Fly, Render and systemd (including a
+hardened unit file) are in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+Not Vercel: no long-lived worker, and Hobby cron is once per day.
+
+## Tests
+
+```bash
+npm test        # 84 tests
+```
+
+No network and no Telegram token required: a local fixture server stands in for
+real career pages (JSON-LD listing, plain card list, sitemap-only site, JS
+shell), and the notifier runs in dry-run mode. Covered: URL canonicalisation,
+dedupe keys, every ATS payload mapper, the probe ladder, baseline → silence →
+new → no-duplicate, `304` handling, restart persistence, outbox retry and
+per-chat delivery, the instance lock, config validation, SSRF blocking,
+robots.txt rules, HTML escaping, token redaction, backoff, and the health
+endpoints.

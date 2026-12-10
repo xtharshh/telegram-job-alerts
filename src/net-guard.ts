@@ -52,7 +52,8 @@ export async function assertPublicUrl(rawUrl: string): Promise<URL> {
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
     throw new BlockedUrlError(`Only http(s) URLs are supported (got ${u.protocol})`);
   }
-  const host = u.hostname.toLowerCase();
+  // new URL() keeps the brackets on IPv6 literals: [::1] -> ::1
+  const host = u.hostname.toLowerCase().replace(/^\[(.*)\]$/, '$1');
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new BlockedUrlError('Refusing to scrape local/internal hosts.');
   }
